@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	DefaultBaseURL = "https://humanpass.valgix.com"
-	defaultTimeout = 5 * time.Second
+	DefaultBaseURL   = "https://humanpass.valgix.com"
+	defaultTimeout   = 5 * time.Second
 	maxResponseBytes = 64 * 1024
 )
 
@@ -32,106 +32,125 @@ type HTTPClient interface {
 }
 
 type Options struct {
-	BaseURL string
-	Timeout time.Duration
+	BaseURL    string
+	Timeout    time.Duration
 	HTTPClient HTTPClient
 }
 
 type VerifyInput struct {
-	Response string
-	RemoteIP string
-	IdempotencyKey string
-	ExpectedAction string
+	Response         string
+	RemoteIP         string
+	IdempotencyKey   string
+	ExpectedAction   string
 	ExpectedHostname string
 }
 
 type Result struct {
-	Success bool `json:"success"`
-	ChallengeTimestamp string `json:"challenge_ts,omitempty"`
-	Hostname string `json:"hostname,omitempty"`
-	Action string `json:"action,omitempty"`
-	Sitekey string `json:"sitekey,omitempty"`
-	Environment string `json:"environment,omitempty"`
-	VerificationID string `json:"verification_id,omitempty"`
-	ErrorCodes []string `json:"error_codes,omitempty"`
-	RequestID string `json:"request_id,omitempty"`
+	Success            bool     `json:"success"`
+	ChallengeTimestamp string   `json:"challenge_ts,omitempty"`
+	Hostname           string   `json:"hostname,omitempty"`
+	Action             string   `json:"action,omitempty"`
+	Sitekey            string   `json:"sitekey,omitempty"`
+	Environment        string   `json:"environment,omitempty"`
+	VerificationID     string   `json:"verification_id,omitempty"`
+	ErrorCodes         []string `json:"error_codes,omitempty"`
+	RequestID          string   `json:"request_id,omitempty"`
 }
 
 type requestPayload struct {
-	Response string `json:"response"`
-	RemoteIP string `json:"remoteip,omitempty"`
+	Response       string `json:"response"`
+	RemoteIP       string `json:"remoteip,omitempty"`
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 }
 
-type Error struct {
-	Message string
+type ConfigurationError struct {
+	Message   string
 	RequestID string
 }
 
-func (e *Error) Error() string { return e.Message }
+func (e *ConfigurationError) Error() string { return e.Message }
 
-type ConfigurationError struct{ Error }
-type TransportError struct{ Error }
-
-type APIError struct {
-	Error
-	Status int
-	Code string
+type TransportError struct {
+	Message   string
+	RequestID string
 }
 
+func (e *TransportError) Error() string { return e.Message }
+
+type APIError struct {
+	Message   string
+	RequestID string
+	Status    int
+	Code      string
+}
+
+func (e *APIError) Error() string { return e.Message }
+
 type Client struct {
-	baseURL string
-	secret string
+	baseURL    string
+	secret     string
 	httpClient HTTPClient
 }
 
 func New(secret string, options *Options) (*Client, error) {
 	if !secretPattern.MatchString(secret) {
-		return nil, &ConfigurationError{Error{Message: "HumanPass secret has an invalid format."}}
+		return nil, &ConfigurationError{Message: "HumanPass secret has an invalid format."}
 	}
 	baseURL := DefaultBaseURL
 	timeout := defaultTimeout
 	var httpClient HTTPClient
 	if options != nil {
-		if options.BaseURL != "" { baseURL = options.BaseURL }
-		if options.Timeout != 0 { timeout = options.Timeout }
+		if options.BaseURL != "" {
+			baseURL = options.BaseURL
+		}
+		if options.Timeout != 0 {
+			timeout = options.Timeout
+		}
 		httpClient = options.HTTPClient
 	}
 	if timeout < 100*time.Millisecond {
-		return nil, &ConfigurationError{Error{Message: "HumanPass timeout must be at least 100ms."}}
+		return nil, &ConfigurationError{Message: "HumanPass timeout must be at least 100ms."}
 	}
 	normalized, err := normalizeBaseURL(baseURL)
-	if err != nil { return nil, err }
-	if httpClient == nil { httpClient = &http.Client{Timeout: timeout} }
+	if err != nil {
+		return nil, err
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: timeout}
+	}
 	return &Client{baseURL: normalized, secret: secret, httpClient: httpClient}, nil
 }
 
 func normalizeBaseURL(value string) (string, error) {
 	parsed, err := url.Parse(value)
 	if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") {
-		return "", &ConfigurationError{Error{Message: "HumanPass base URL must be a valid HTTP URL."}}
+		return "", &ConfigurationError{Message: "HumanPass base URL must be a valid HTTP URL."}
 	}
 	if parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", &ConfigurationError{Error{Message: "HumanPass base URL is not allowed."}}
+		return "", &ConfigurationError{Message: "HumanPass base URL is not allowed."}
 	}
 	if parsed.Scheme == "http" && !isLoopback(parsed.Hostname()) {
-		return "", &ConfigurationError{Error{Message: "HumanPass base URL must use HTTPS outside local development."}}
+		return "", &ConfigurationError{Message: "HumanPass base URL must use HTTPS outside local development."}
 	}
 	parsed.Path = strings.TrimRight(parsed.Path, "/")
 	return parsed.String(), nil
 }
 
 func isLoopback(host string) bool {
-	if strings.EqualFold(host, "localhost") { return true }
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
 
 func normalizeHostname(value string) (string, error) {
-	if value == "" { return "", nil }
+	if value == "" {
+		return "", nil
+	}
 	normalized := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(value)), ".")
 	if len(normalized) > 253 || !hostnamePattern.MatchString(normalized) {
-		return "", &ConfigurationError{Error{Message: "expected hostname must be valid and omit the port."}}
+		return "", &ConfigurationError{Message: "expected hostname must be valid and omit the port."}
 	}
 	return normalized, nil
 }
@@ -141,15 +160,21 @@ func (client *Client) Verify(ctx context.Context, input VerifyInput) (Result, er
 		return Result{Success: false, ErrorCodes: []string{"invalid_input_response"}}, nil
 	}
 	expectedHostname, err := normalizeHostname(input.ExpectedHostname)
-	if err != nil { return Result{}, err }
+	if err != nil {
+		return Result{}, err
+	}
 	body, err := json.Marshal(requestPayload{
-		Response: input.Response,
-		RemoteIP: input.RemoteIP,
+		Response:       input.Response,
+		RemoteIP:       input.RemoteIP,
 		IdempotencyKey: input.IdempotencyKey,
 	})
-	if err != nil { return Result{}, &TransportError{Error{Message: "HumanPass verification request failed."}} }
+	if err != nil {
+		return Result{}, &TransportError{Message: "HumanPass verification request failed."}
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+"/v1/siteverify", bytes.NewReader(body))
-	if err != nil { return Result{}, &ConfigurationError{Error{Message: "HumanPass base URL is not allowed."}} }
+	if err != nil {
+		return Result{}, &ConfigurationError{Message: "HumanPass base URL is not allowed."}
+	}
 	request.Header.Set("Authorization", "Bearer "+client.secret)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
@@ -157,27 +182,29 @@ func (client *Client) Verify(ctx context.Context, input VerifyInput) (Result, er
 
 	response, err := client.httpClient.Do(request)
 	if err != nil {
-		return Result{}, &TransportError{Error{Message: "HumanPass verification request failed."}}
+		return Result{}, &TransportError{Message: "HumanPass verification request failed."}
 	}
 	defer response.Body.Close()
 	requestID := response.Header.Get("X-Request-ID")
 	limited := io.LimitReader(response.Body, maxResponseBytes+1)
 	raw, err := io.ReadAll(limited)
 	if err != nil {
-		return Result{}, &TransportError{Error{Message: "HumanPass verification request failed.", RequestID: requestID}}
+		return Result{}, &TransportError{Message: "HumanPass verification request failed.", RequestID: requestID}
 	}
 	if len(raw) > maxResponseBytes {
-		return Result{}, &APIError{Error: Error{Message: "HumanPass returned an invalid response.", RequestID: requestID}, Status: response.StatusCode}
+		return Result{}, &APIError{Message: "HumanPass returned an invalid response.", RequestID: requestID, Status: response.StatusCode}
 	}
 	var result Result
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&result); err != nil || !validResult(result) {
-		return Result{}, &APIError{Error: Error{Message: "HumanPass returned an invalid response.", RequestID: requestID}, Status: response.StatusCode}
+		return Result{}, &APIError{Message: "HumanPass returned an invalid response.", RequestID: requestID, Status: response.StatusCode}
 	}
-	if !result.Success { return result, nil }
+	if !result.Success {
+		return result, nil
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return Result{}, &APIError{Error: Error{Message: "HumanPass returned an unexpected response.", RequestID: requestID}, Status: response.StatusCode}
+		return Result{}, &APIError{Message: "HumanPass returned an unexpected response.", RequestID: requestID, Status: response.StatusCode}
 	}
 	if input.ExpectedAction != "" && result.Action != input.ExpectedAction {
 		return Result{Success: false, ErrorCodes: []string{"action_mismatch"}, RequestID: requestID}, nil
@@ -194,9 +221,13 @@ func validResult(result Result) bool {
 			result.Sitekey != "" && (result.Environment == "live" || result.Environment == "test") &&
 			result.VerificationID != "" && len(result.ErrorCodes) == 0
 	}
-	if len(result.ErrorCodes) == 0 { return false }
+	if len(result.ErrorCodes) == 0 {
+		return false
+	}
 	for _, code := range result.ErrorCodes {
-		if !validErrorCode(code) { return false }
+		if !validErrorCode(code) {
+			return false
+		}
 	}
 	return true
 }
